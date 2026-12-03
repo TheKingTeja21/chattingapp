@@ -897,7 +897,25 @@ io.on('connection', async socket => {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(__dirname, '..', 'dist');
 
-async function renderSeoPage(req, { title, description, keywords = '', canonicalPath = '/', ogType = 'website', ogImage = DEFAULT_BLOG_IMAGE, jsonLd, bodyHtml = '' }) {
+function renderRichBodyHtml(content) {
+  return String(content || '')
+    .split(/\n\s*\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(block => {
+      if (block.startsWith('## ')) return `<h2>${escapeHtml(block.slice(3))}</h2>`;
+      if (block.startsWith('### ')) return `<h3>${escapeHtml(block.slice(4))}</h3>`;
+      if (block.startsWith('> ')) return `<blockquote>${escapeHtml(block.slice(2))}</blockquote>`;
+      if (block.startsWith('- ')) {
+        const items = block.split('\n').map(l => l.replace(/^- /, '').trim()).filter(Boolean);
+        return `<ul>${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+      }
+      return `<p>${escapeHtml(block)}</p>`;
+    })
+    .join('');
+}
+
+async function renderSeoPage(req, { title, description, keywords = '', canonicalPath = '/', ogType = 'website', ogImage = DEFAULT_BLOG_IMAGE, extraMeta = [], jsonLd, bodyHtml = '' }) {
   const origin = getSiteOrigin(req);
   const canonical = `${origin}${canonicalPath}`;
   const safeTitle = escapeHtml(title);
@@ -906,12 +924,15 @@ async function renderSeoPage(req, { title, description, keywords = '', canonical
   const seoTags = [
     keywords ? `<meta name="keywords" content="${escapeHtml(keywords)}" />` : '',
     `<meta property="og:site_name" content="NAGEENA" />`,
+    `<meta property="og:locale" content="en_US" />`,
     `<meta property="og:url" content="${escapeHtml(canonical)}" />`,
     `<meta property="og:image" content="${safeImg}" />`,
+    `<meta property="og:image:alt" content="${safeTitle}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${safeTitle}" />`,
     `<meta name="twitter:description" content="${safeDesc}" />`,
-    `<meta name="twitter:image" content="${safeImg}" />`
+    `<meta name="twitter:image" content="${safeImg}" />`,
+    ...extraMeta
   ].filter(Boolean).join('\n    ');
   try {
     let html = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
@@ -953,6 +974,29 @@ app.get('/sitemap.xml', async (req, res) => {
   }
 });
 
+app.get('/rss.xml', async (req, res) => {
+  const origin = getSiteOrigin(req);
+  try {
+    const [settings, postsRes] = await Promise.all([
+      getSettings(),
+      pool.query('SELECT slug, title, excerpt, category, created_at FROM blog_posts WHERE published=TRUE ORDER BY created_at DESC, id DESC LIMIT 30')
+    ]);
+    const items = postsRes.rows.map(p => `    <item>
+      <title>${escapeHtml(p.title)}</title>
+      <link>${escapeHtml(origin)}/blog/${escapeHtml(p.slug)}</link>
+      <guid isPermaLink="true">${escapeHtml(origin)}/blog/${escapeHtml(p.slug)}</guid>
+      <category>${escapeHtml(p.category)}</category>
+      <pubDate>${new Date(p.created_at).toUTCString()}</pubDate>
+      <description>${escapeHtml(p.excerpt)}</description>
+    </item>`).join('\n');
+    res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0">\n  <channel>\n    <title>${escapeHtml(settings.site_name)}</title>\n    <link>${escapeHtml(origin)}/</link>\n    <description>${escapeHtml(settings.seo_description)}</description>\n    <language>en-us</language>\n${items}\n  </channel>\n</rss>`);
+  } catch {
+    res.status(500).type('text/plain').send('Could not generate RSS feed.');
+  }
+});
+
 app.get('/robots.txt', (req, res) => {
   const origin = getSiteOrigin(req);
   res.type('text/plain');
@@ -966,21 +1010,48 @@ app.get(['/', '/index.html', '/blog', '/blog/', '/about', '/about/'], async (req
       getSettings(),
       pool.query('SELECT slug, title, excerpt, created_at FROM blog_posts WHERE published=TRUE ORDER BY created_at DESC, id DESC LIMIT 20')
     ]);
-    const pathClean = req.path === '/index.html' ? '/' : req.path;
-    const isAbout = pathClean.startsWith('/about');
-    const isBlog = pathClean.startsWith('/blog');
+    const pathClean = req.path === '/index.html' ? '/' : (req.path.length > 1 && req.path.endsWith('/') ? req.path.slice(0, -1) : req.path);
+    const isAbout = pathClean === '/about';
+    const isBlog = pathClean === '/blog';
     const title = isAbout ? `About — ${settings.site_name}` : isBlog ? `Journal — ${settings.site_name}` : settings.seo_title;
     const description = isAbout ? settings.about_text : settings.seo_description;
     const bodyHtml = `<main><h1>${escapeHtml(settings.site_name)} — ${escapeHtml(settings.tagline)}</h1><p>${escapeHtml(description)}</p><ul>${postsRes.rows.map(p => `<li><a href="/blog/${escapeHtml(p.slug)}">${escapeHtml(p.title)}</a> — ${escapeHtml(p.excerpt)}</li>`).join('')}</ul></main>`;
+    const jsonLd = [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: settings.site_name,
+        url: `${origin}/`,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${origin}/blog?q={search_term_string}`,
+          'query-input': 'required name=search_term_string'
+        }
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'Blog',
+        name: settings.site_name,
+        description,
+        url: `${origin}${pathClean}`,
+        blogPost: postsRes.rows.slice(0, 10).map(p => ({
+          '@type': 'BlogPosting',
+          headline: p.title,
+          url: `${origin}/blog/${p.slug}`,
+          datePublished: new Date(p.created_at).toISOString()
+        }))
+      }
+    ];
     const html = await renderSeoPage(req, {
       title,
       description,
-      keywords: 'NAGEENA, personal journal, lifestyle blog, slow living, mindful days',
+      keywords: 'NAGEENA, personal journal, lifestyle blog, slow living, mindful days, private chat community',
       canonicalPath: pathClean,
       ogType: 'website',
-      jsonLd: { '@context': 'https://schema.org', '@type': 'Blog', name: settings.site_name, description, url: `${origin}${pathClean}` },
+      jsonLd,
       bodyHtml
     });
+    res.setHeader('Cache-Control', 'public, max-age=120');
     res.type('html').send(html);
   } catch {
     res.sendFile(path.join(dist, 'index.html'), err => { if (err) res.status(404).send('Build the frontend with npm run build.'); });
@@ -999,8 +1070,9 @@ app.get(['/blog/:slug', '/blog/:slug/', '/journal/:slug', '/journal/:slug/'], as
     const post = rows[0];
     const canonicalPath = `/blog/${post.slug}`;
     const desc = post.meta_description || post.excerpt;
-    const paragraphs = String(post.content || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
-    const bodyHtml = `<article><span>${escapeHtml(post.category)}</span><h1>${escapeHtml(post.title)}</h1><p>${escapeHtml(post.excerpt)}</p>${paragraphs.map(p => `<p>${escapeHtml(p)}</p>`).join('')}<a href="/blog">Back to NAGEENA Journal</a></article>`;
+    const bodyHtml = `<article><span>${escapeHtml(post.category)}</span><h1>${escapeHtml(post.title)}</h1><p>${escapeHtml(post.excerpt)}</p>${renderRichBodyHtml(post.content)}<a href="/blog">Back to NAGEENA Journal</a></article>`;
+    const publishedIso = new Date(post.created_at).toISOString();
+    const modifiedIso = new Date(post.updated_at || post.created_at).toISOString();
     const html = await renderSeoPage(req, {
       title: post.seo_title || `${post.title} — NAGEENA`,
       description: desc,
@@ -1008,20 +1080,39 @@ app.get(['/blog/:slug', '/blog/:slug/', '/journal/:slug', '/journal/:slug/'], as
       canonicalPath,
       ogType: 'article',
       ogImage: post.image_url || DEFAULT_BLOG_IMAGE,
-      jsonLd: {
-        '@context': 'https://schema.org',
-        '@type': 'BlogPosting',
-        headline: post.title,
-        description: desc,
-        image: post.image_url || DEFAULT_BLOG_IMAGE,
-        datePublished: new Date(post.created_at).toISOString(),
-        dateModified: new Date(post.updated_at || post.created_at).toISOString(),
-        mainEntityOfPage: `${origin}${canonicalPath}`,
-        author: { '@type': 'Person', name: 'Nageena' },
-        publisher: { '@type': 'Organization', name: 'NAGEENA' }
-      },
+      extraMeta: [
+        `<meta property="article:published_time" content="${publishedIso}" />`,
+        `<meta property="article:modified_time" content="${modifiedIso}" />`,
+        `<meta property="article:section" content="${escapeHtml(post.category)}" />`
+      ],
+      jsonLd: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BlogPosting',
+          headline: post.title,
+          description: desc,
+          image: post.image_url || DEFAULT_BLOG_IMAGE,
+          articleSection: post.category,
+          keywords: post.keywords || undefined,
+          datePublished: publishedIso,
+          dateModified: modifiedIso,
+          mainEntityOfPage: `${origin}${canonicalPath}`,
+          author: { '@type': 'Person', name: 'Nageena' },
+          publisher: { '@type': 'Organization', name: 'NAGEENA' }
+        },
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+            { '@type': 'ListItem', position: 2, name: 'Journal', item: `${origin}/blog` },
+            { '@type': 'ListItem', position: 3, name: post.title, item: `${origin}${canonicalPath}` }
+          ]
+        }
+      ],
       bodyHtml
     });
+    res.setHeader('Cache-Control', 'public, max-age=120');
     res.type('html').send(html);
   } catch {
     res.sendFile(path.join(dist, 'index.html'), err => { if (err) res.status(404).send('Build the frontend with npm run build.'); });

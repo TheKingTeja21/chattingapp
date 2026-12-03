@@ -193,6 +193,31 @@ export async function initDb() {
     const catMap = new Map(cats.map(c => [c.name, c.id]));
     const initialPosts = [
       {
+        slug: 'why-private-conversations-feel-different',
+        title: 'Why a private conversation feels different from a social feed',
+        category: 'MINDFUL DAYS',
+        excerpt: 'Why small, password-protected spaces create calmer, more honest conversations than noisy public timelines—and how intentional digital rooms restore focus.',
+        content: [
+          'Most of the internet is built for performance. Every comment sits beside a public counter, every thought competes with an algorithm, and even simple check-ins begin to feel like broadcasts. When everything is visible to everyone, people naturally edit themselves.',
+          '## The quiet shift inside a closed room',
+          'Step into a small, invitation-only room behind a shared password and the pace changes immediately. Nobody is trying to win attention from strangers. You can share an ordinary photograph from your afternoon walk, ask how someone’s week is truly going, or pause between replies without feeling rushed.',
+          '> A calmer digital space does not ask you to speak louder; it gives you room to mean what you say.',
+          '## Designing digital boundaries that respect attention',
+          'Creating healthier habits online is rarely about abandoning technology altogether. It is about choosing spaces built around presence instead of distraction. When a journal and a private chat live side by side, reading and conversation reinforce each other.',
+          '- Keep your trusted circle small and intentional rather than chasing public reach.',
+          '- Use auto-locking rooms and short sessions so private conversations stay private even on shared devices.',
+          '- Protect quiet mornings for writing, and save real-time voice or video calls for moments that matter.',
+          '## Taking the slower rhythm with you',
+          'Whether you come to write a note for the week or check in with someone close, an unhurried corner of the web reminds us what conversation used to feel like: warm, direct, and uncrowded.'
+        ].join('\n\n'),
+        image_url: 'https://images.unsplash.com/photo-1517842645767-c639042777db?auto=format&fit=crop&w=1200&q=85',
+        read_time: '4 min read',
+        seo_title: 'Why Private Conversations Feel Different From Social Feeds — NAGEENA',
+        meta_description: 'Discover why small, password-protected spaces create calmer, deeper conversations than noisy public feeds—and how intentional digital rooms restore focus.',
+        keywords: 'private chat community, mindful digital spaces, intentional conversations, slow living online, NAGEENA',
+        created_at: '2026-12-03T09:00:00Z'
+      },
+      {
         slug: 'slow-mornings',
         title: 'The quiet beauty of a slower morning',
         category: 'SLOW LIVING',
